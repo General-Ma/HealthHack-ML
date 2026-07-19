@@ -13,7 +13,7 @@ Crisis 2	-10	-3	+3
 ## Working guidelines
 - Keep changes small, focused, and easy to review.
 - Prefer clear, documented code and minimal dependencies.
-- Prfer light model architectures and avoid overfitting.
+- Prfer light model architectures and avoid overfitting. Training should be able to easily run on a Intel Ultra 5.
 - Preserve the existing data layout under the data/ directory.
 
 ## Data and experimentation
