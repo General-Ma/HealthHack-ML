@@ -11,6 +11,7 @@ from healthhack_ml.pipeline import (
     build_features,
     centered_probability_mean,
     documented_reward_score,
+    sequence_utility_actions,
 )
 
 
@@ -49,6 +50,17 @@ class PipelineTests(unittest.TestCase):
         predictions, _ = apply_prediction_policy(probabilities, 1, policy)
         self.assertTrue(np.all(predictions[:400] != 3))
         self.assertTrue(np.all(predictions[400:] == 3))
+
+    def test_transition_penalty_suppresses_single_alarm(self) -> None:
+        probabilities = np.zeros((1, ROWS_PER_ENCOUNTER, 4), dtype=np.float64)
+        probabilities[:, :, 0] = 0.9
+        probabilities[:, :, 1] = 0.1
+        probabilities[:, 100, 0] = 0.4
+        probabilities[:, 100, 1] = 0.6
+        local = sequence_utility_actions(probabilities, 1, 1, 0)
+        stable = sequence_utility_actions(probabilities, 1, 1, 5)
+        self.assertEqual(local[0, 100], 1)
+        self.assertEqual(stable[0, 100], 0)
 
 
 if __name__ == "__main__":

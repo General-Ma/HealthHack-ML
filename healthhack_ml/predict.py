@@ -26,7 +26,7 @@ def parse_args() -> argparse.Namespace:
         default=Path("data/health-hack-sydney-australian-v3"),
     )
     parser.add_argument(
-        "--model", type=Path, default=Path("models/healthhack_hgb.joblib")
+        "--model", type=Path, default=Path("models/healthhack_lgbm.joblib")
     )
     parser.add_argument(
         "--output", type=Path, default=Path("outputs/submission.csv")
@@ -37,7 +37,7 @@ def parse_args() -> argparse.Namespace:
 def main() -> None:
     args = parse_args()
     artifact = joblib.load(args.model)
-    if artifact.get("schema_version") != 1:
+    if artifact.get("schema_version") != 2:
         raise ValueError("Unsupported model artifact schema.")
     if artifact.get("feature_names") != FEATURE_NAMES:
         raise ValueError("Model artifact features do not match this code version.")

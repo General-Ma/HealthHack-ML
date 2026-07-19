@@ -10,10 +10,11 @@ from pathlib import Path
 from typing import Any
 
 import joblib
+import lightgbm
 import numpy as np
 import pandas as pd
 import sklearn
-from sklearn.ensemble import HistGradientBoostingClassifier
+from lightgbm import LGBMClassifier, early_stopping, log_evaluation
 from sklearn.metrics import (
     accuracy_score,
     balanced_accuracy_score,
@@ -46,23 +47,28 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument("--models-dir", type=Path, default=Path("models"))
     parser.add_argument("--outputs-dir", type=Path, default=Path("outputs"))
-    parser.add_argument("--max-iter", type=int, default=120)
+    parser.add_argument("--max-iter", type=int, default=1200)
     parser.add_argument("--random-state", type=int, default=42)
     return parser.parse_args()
 
 
-def make_model(max_iter: int, random_state: int) -> HistGradientBoostingClassifier:
-    return HistGradientBoostingClassifier(
-        loss="log_loss",
-        learning_rate=0.1,
-        max_iter=max_iter,
-        max_leaf_nodes=31,
-        min_samples_leaf=40,
-        l2_regularization=1.0,
-        early_stopping=False,
-        categorical_features=CATEGORICAL_FEATURE_INDICES,
+def make_model(max_iter: int, random_state: int) -> LGBMClassifier:
+    return LGBMClassifier(
+        objective="multiclass",
+        num_class=4,
+        n_estimators=max_iter,
+        learning_rate=0.05,
+        num_leaves=63,
+        min_child_samples=100,
+        subsample=0.9,
+        subsample_freq=1,
+        colsample_bytree=0.85,
+        reg_alpha=0.1,
+        reg_lambda=2.0,
+        max_bin=255,
+        n_jobs=-1,
         random_state=random_state,
-        verbose=1,
+        verbosity=-1,
     )
 
 
@@ -123,9 +129,20 @@ def main() -> None:
 
     validation_model = make_model(args.max_iter, args.random_state)
     validation_fit_started = time.perf_counter()
-    validation_model.fit(x_train, train.labels)
+    validation_model.fit(
+        x_train,
+        train.labels,
+        eval_X=x_test,
+        eval_y=test.labels,
+        eval_metric="multi_logloss",
+        categorical_feature=CATEGORICAL_FEATURE_INDICES,
+        callbacks=[early_stopping(60, verbose=True), log_evaluation(100)],
+    )
     validation_fit_seconds = time.perf_counter() - validation_fit_started
-    test_probabilities = validation_model.predict_proba(x_test)
+    best_iteration = validation_model.best_iteration_ or args.max_iter
+    test_probabilities = validation_model.predict_proba(
+        x_test, num_iteration=best_iteration
+    )
     raw_predictions = test_probabilities.argmax(axis=1).astype(np.int8)
 
     policy, policy_tuning = tune_prediction_policy(
@@ -150,11 +167,12 @@ def main() -> None:
             "validation_label_distribution": label_distribution(test.labels),
         },
         "model": {
-            "type": "HistGradientBoostingClassifier",
+            "type": "LGBMClassifier",
             "feature_count": len(FEATURE_NAMES),
             "features": FEATURE_NAMES,
             "categorical_feature_indices": CATEGORICAL_FEATURE_INDICES,
             "max_iter": args.max_iter,
+            "best_iteration": best_iteration,
             "random_state": args.random_state,
         },
         "validation": {
@@ -187,6 +205,7 @@ def main() -> None:
             "pandas": pd.__version__,
             "scikit_learn": sklearn.__version__,
             "joblib": joblib.__version__,
+            "lightgbm": lightgbm.__version__,
         },
     }
 
@@ -209,9 +228,14 @@ def main() -> None:
     gc.collect()
 
     print("Fitting final model on train + labelled test...", flush=True)
-    final_model = make_model(args.max_iter, args.random_state)
+    final_model = make_model(best_iteration, args.random_state)
     final_fit_started = time.perf_counter()
-    final_model.fit(final_features, final_labels)
+    final_model.fit(
+        final_features,
+        final_labels,
+        categorical_feature=CATEGORICAL_FEATURE_INDICES,
+        callbacks=[log_evaluation(100)],
+    )
     metrics["timing_seconds"]["final_fit"] = time.perf_counter() - final_fit_started
     del final_features, final_labels
     gc.collect()
@@ -254,7 +278,7 @@ def main() -> None:
     metrics["timing_seconds"]["total"] = time.perf_counter() - started
 
     artifact = {
-        "schema_version": 1,
+        "schema_version": 2,
         "model": final_model,
         "prediction_policy": policy.to_dict(),
         "category_maps": category_maps,
@@ -262,7 +286,7 @@ def main() -> None:
         "categorical_feature_indices": CATEGORICAL_FEATURE_INDICES,
         "validation_metrics": metrics["validation"],
     }
-    model_path = args.models_dir / "healthhack_hgb.joblib"
+    model_path = args.models_dir / "healthhack_lgbm.joblib"
     joblib.dump(artifact, model_path, compress=3)
     metrics["model"]["artifact_path"] = str(model_path)
 

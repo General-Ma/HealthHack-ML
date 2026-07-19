@@ -47,6 +47,12 @@ DYNAMIC_FEATURE_NAMES = (
     + [f"{column}_baseline_ratio" for column in VITAL_COLUMNS]
     + [f"{column}_from_5min_mean" for column in VITAL_COLUMNS]
     + [f"{column}_change_60sec" for column in VITAL_COLUMNS]
+    + [f"{column}_baseline_zscore" for column in VITAL_COLUMNS]
+    + [f"{column}_from_1min_mean" for column in VITAL_COLUMNS]
+    + [f"{column}_5min_std" for column in VITAL_COLUMNS]
+    + [f"{column}_centered_2min_from_baseline" for column in VITAL_COLUMNS]
+    + [f"{column}_centered_5min_from_baseline" for column in VITAL_COLUMNS]
+    + [f"{column}_change_5min" for column in VITAL_COLUMNS]
 )
 
 ECG_FEATURE_NAMES = [
@@ -84,6 +90,7 @@ class PredictionPolicy:
     utility_smoothing_window: int = 1
     warning_probability_scale: float = 1.0
     crisis_probability_scale: float = 1.0
+    utility_transition_penalty: float = 0.0
     dead_smoothing_window: int = 1
     dead_probability_threshold: float = 0.5
     dead_min_consecutive: int = 1
@@ -213,7 +220,9 @@ def build_static_features(
     return np.column_stack([numeric, ecg, categorical]).astype(np.float32)
 
 
-def _trailing_mean(values: np.ndarray, window: int) -> np.ndarray:
+def _trailing_stats(
+    values: np.ndarray, window: int
+) -> tuple[np.ndarray, np.ndarray]:
     encounters, timesteps, dimensions = values.shape
     cumulative = np.concatenate(
         [
@@ -222,14 +231,45 @@ def _trailing_mean(values: np.ndarray, window: int) -> np.ndarray:
         ],
         axis=1,
     )
+    cumulative_squared = np.concatenate(
+        [
+            np.zeros((encounters, 1, dimensions), dtype=np.float32),
+            np.cumsum(values * values, axis=1, dtype=np.float32),
+        ],
+        axis=1,
+    )
     ends = np.arange(1, timesteps + 1)
     starts = np.maximum(ends - window, 0)
+    counts = (ends - starts).astype(np.float32)[None, :, None]
+    mean = (cumulative[:, ends] - cumulative[:, starts]) / counts
+    variance = np.maximum(
+        (cumulative_squared[:, ends] - cumulative_squared[:, starts]) / counts
+        - mean * mean,
+        0,
+    )
+    return mean, np.sqrt(variance, out=variance)
+
+
+def _centered_mean(values: np.ndarray, window: int) -> np.ndarray:
+    encounters, timesteps, dimensions = values.shape
+    cumulative = np.concatenate(
+        [
+            np.zeros((encounters, 1, dimensions), dtype=np.float32),
+            np.cumsum(values, axis=1, dtype=np.float32),
+        ],
+        axis=1,
+    )
+    positions = np.arange(timesteps)
+    left = (window - 1) // 2
+    right = window // 2
+    starts = np.maximum(positions - left, 0)
+    ends = np.minimum(positions + right + 1, timesteps)
     counts = (ends - starts).astype(np.float32)[None, :, None]
     return (cumulative[:, ends] - cumulative[:, starts]) / counts
 
 
 def build_features(vitals: np.ndarray, static: np.ndarray) -> np.ndarray:
-    """Build compact current, relative, causal trend, patient, and ECG features."""
+    """Build patient-relative, persistence, context, patient, and ECG features."""
 
     encounters, timesteps, _ = vitals.shape
     if timesteps != ROWS_PER_ENCOUNTER:
@@ -243,8 +283,13 @@ def build_features(vitals: np.ndarray, static: np.ndarray) -> np.ndarray:
 
     # The first two minutes are overwhelmingly normal in the audited training data.
     baseline = vitals[:, :24].mean(axis=1, keepdims=True)
-    mean_5min = _trailing_mean(vitals, window=60)
-    lag_indices = np.maximum(np.arange(timesteps) - 12, 0)
+    baseline_std = vitals[:, :24].std(axis=1, keepdims=True)
+    mean_1min, _ = _trailing_stats(vitals, window=12)
+    mean_5min, std_5min = _trailing_stats(vitals, window=60)
+    centered_2min = _centered_mean(vitals, window=25)
+    centered_5min = _centered_mean(vitals, window=61)
+    lag_1min = np.maximum(np.arange(timesteps) - 12, 0)
+    lag_5min = np.maximum(np.arange(timesteps) - 60, 0)
     dynamic = np.concatenate(
         [
             vitals,
@@ -253,7 +298,13 @@ def build_features(vitals: np.ndarray, static: np.ndarray) -> np.ndarray:
             vitals - baseline,
             vitals / np.maximum(baseline, 1),
             vitals - mean_5min,
-            vitals - vitals[:, lag_indices],
+            vitals - vitals[:, lag_1min],
+            (vitals - baseline) / np.maximum(baseline_std, 1),
+            vitals - mean_1min,
+            std_5min,
+            centered_2min - baseline,
+            centered_5min - baseline,
+            vitals - vitals[:, lag_5min],
         ],
         axis=2,
         dtype=np.float32,
@@ -310,6 +361,47 @@ def utility_actions(
     return expected.argmax(axis=-1).astype(np.int8)
 
 
+def sequence_utility_actions(
+    probabilities: np.ndarray,
+    warning_scale: float,
+    crisis_scale: float,
+    transition_penalty: float,
+) -> np.ndarray:
+    """Decode utility actions while penalising short-lived alarm transitions."""
+
+    adjusted = probabilities[..., :3].copy()
+    adjusted[..., 1] *= warning_scale
+    adjusted[..., 2] *= crisis_scale
+    adjusted /= np.maximum(adjusted.sum(axis=-1, keepdims=True), 1e-12)
+    local_reward = adjusted @ DOCUMENTED_REWARD
+    if transition_penalty <= 0:
+        return local_reward.argmax(axis=-1).astype(np.int8)
+
+    encounters, timesteps, state_count = local_reward.shape
+    transition_reward = np.full(
+        (state_count, state_count), -transition_penalty, dtype=np.float64
+    )
+    np.fill_diagonal(transition_reward, 0)
+    cumulative_reward = local_reward[:, 0].copy()
+    back_pointer = np.empty(
+        (encounters, timesteps, state_count), dtype=np.int8
+    )
+    back_pointer[:, 0] = 0
+    for timestep in range(1, timesteps):
+        candidates = cumulative_reward[:, :, None] + transition_reward[None]
+        back_pointer[:, timestep] = candidates.argmax(axis=1)
+        cumulative_reward = local_reward[:, timestep] + candidates.max(axis=1)
+
+    actions = np.empty((encounters, timesteps), dtype=np.int8)
+    actions[:, -1] = cumulative_reward.argmax(axis=1)
+    encounter_indices = np.arange(encounters)
+    for timestep in range(timesteps - 1, 0, -1):
+        actions[:, timestep - 1] = back_pointer[
+            encounter_indices, timestep, actions[:, timestep]
+        ]
+    return actions
+
+
 def documented_reward_score(y_true: np.ndarray, actions: np.ndarray) -> int:
     """Score rows whose true labels and actions are covered by the supplied table."""
 
@@ -352,28 +444,63 @@ def tune_prediction_policy(
 
     labels = y_true.reshape(encounter_count, ROWS_PER_ENCOUNTER)
     documented_mask = labels < 3
-    scale_grid = (0.5, 0.7, 0.85, 1.0, 1.2, 1.5, 2.0)
-    smoothing_grid = (1, 5, 13, 25)
+    normal_count = int((labels == 0).sum())
+    crisis_count = int((labels == 2).sum())
+    max_false_alarm_rate = 0.045
+    max_crisis_as_normal_rate = 0.003
+    smoothing_grid = (25, 37, 49)
+    warning_scale_grid = (0.75, 0.8, 0.85, 0.9, 1.0)
+    crisis_scale_grid = (1.4, 1.5, 1.6, 1.7, 1.8)
+    transition_penalty_grid = (0.0, 3.0, 8.0, 13.0)
 
-    best_utility: tuple[int, int, float, float] | None = None
+    utility_candidates: list[
+        tuple[int, int, int, int, float, float, float, int]
+    ] = []
     for window in smoothing_grid:
         smoothed = centered_probability_mean(probabilities, encounter_count, window)
-        for warning_scale in scale_grid:
-            for crisis_scale in scale_grid:
-                actions = utility_actions(smoothed, warning_scale, crisis_scale)
-                score = documented_reward_score(
-                    labels[documented_mask], actions[documented_mask]
-                )
-                candidate = (score, window, warning_scale, crisis_scale)
-                if best_utility is None or candidate[0] > best_utility[0]:
-                    best_utility = candidate
-    assert best_utility is not None
+        for warning_scale in warning_scale_grid:
+            for crisis_scale in crisis_scale_grid:
+                for transition_penalty in transition_penalty_grid:
+                    actions = sequence_utility_actions(
+                        smoothed,
+                        warning_scale,
+                        crisis_scale,
+                        transition_penalty,
+                    )
+                    score = documented_reward_score(
+                        labels[documented_mask], actions[documented_mask]
+                    )
+                    false_alarms = int(((labels == 0) & (actions != 0)).sum())
+                    crisis_as_normal = int(
+                        ((labels == 2) & (actions == 0)).sum()
+                    )
+                    utility_candidates.append(
+                        (
+                            score,
+                            false_alarms,
+                            crisis_as_normal,
+                            window,
+                            warning_scale,
+                            crisis_scale,
+                            transition_penalty,
+                            int((actions[:, 1:] != actions[:, :-1]).sum()),
+                        )
+                    )
+    feasible_candidates = [
+        candidate
+        for candidate in utility_candidates
+        if candidate[1] / normal_count <= max_false_alarm_rate
+        and candidate[2] / crisis_count <= max_crisis_as_normal_rate
+    ]
+    candidate_pool = feasible_candidates or utility_candidates
+    best_utility = max(candidate_pool, key=lambda candidate: candidate[0])
 
     dead_truth = labels == 3
-    threshold_grid = np.linspace(0.15, 0.85, 29)
-    run_grid = (1, 3, 5, 9)
-    best_dead: tuple[float, int, float, int] | None = None
-    for window in smoothing_grid:
+    threshold_grid = np.arange(0.35, 0.976, 0.025)
+    run_grid = (1, 3, 5, 9, 13)
+    dead_smoothing_grid = (1, 5, 9, 13, 17, 25)
+    best_dead: tuple[float, float, int, int, float, int] | None = None
+    for window in dead_smoothing_grid:
         dead_probability = centered_probability_mean(
             probabilities, encounter_count, window
         )[..., 3]
@@ -382,22 +509,39 @@ def tune_prediction_policy(
             for minimum_run in run_grid:
                 prediction = _persistent_detection(signal, minimum_run)
                 score = f1_score(dead_truth.ravel(), prediction.ravel())
-                candidate = (float(score), window, float(threshold), minimum_run)
-                if best_dead is None or candidate[0] > best_dead[0]:
+                recall = float((prediction & dead_truth).sum() / dead_truth.sum())
+                false_positives = int((prediction & ~dead_truth).sum())
+                candidate = (
+                    float(score),
+                    recall,
+                    -false_positives,
+                    window,
+                    float(threshold),
+                    minimum_run,
+                )
+                if best_dead is None or candidate[:3] > best_dead[:3]:
                     best_dead = candidate
     assert best_dead is not None
 
     policy = PredictionPolicy(
-        utility_smoothing_window=best_utility[1],
-        warning_probability_scale=best_utility[2],
-        crisis_probability_scale=best_utility[3],
-        dead_smoothing_window=best_dead[1],
-        dead_probability_threshold=best_dead[2],
-        dead_min_consecutive=best_dead[3],
+        utility_smoothing_window=best_utility[3],
+        warning_probability_scale=best_utility[4],
+        crisis_probability_scale=best_utility[5],
+        utility_transition_penalty=best_utility[6],
+        dead_smoothing_window=best_dead[3],
+        dead_probability_threshold=best_dead[4],
+        dead_min_consecutive=best_dead[5],
     )
     tuning_metrics: dict[str, float | int] = {
         "documented_reward": best_utility[0],
+        "false_alarm_count": best_utility[1],
+        "false_alarm_rate": best_utility[1] / normal_count,
+        "crisis_as_normal_count": best_utility[2],
+        "crisis_as_normal_rate": best_utility[2] / crisis_count,
+        "action_transition_count": best_utility[7],
         "dead_f1": best_dead[0],
+        "dead_recall": best_dead[1],
+        "dead_false_positive_count": -best_dead[2],
     }
     return policy, tuning_metrics
 
@@ -412,10 +556,11 @@ def apply_prediction_policy(
     utility_probabilities = centered_probability_mean(
         probabilities, encounter_count, policy.utility_smoothing_window
     )
-    actions = utility_actions(
+    actions = sequence_utility_actions(
         utility_probabilities,
         policy.warning_probability_scale,
         policy.crisis_probability_scale,
+        policy.utility_transition_penalty,
     )
 
     dead_probability = centered_probability_mean(
