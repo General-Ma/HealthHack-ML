@@ -85,12 +85,12 @@ CATEGORICAL_FEATURE_INDICES = list(
 
 @dataclass(frozen=True)
 class PredictionPolicy:
-    """Validation-tuned transformation from probabilities to submitted labels."""
+    """Validation-tuned, false-alarm-constrained decision policy."""
 
-    utility_smoothing_window: int = 1
-    warning_probability_scale: float = 1.0
-    crisis_probability_scale: float = 1.0
-    utility_transition_penalty: float = 0.0
+    alarm_smoothing_window: int = 1
+    alarm_model_weight: float = 1.0
+    alarm_probability_threshold: float = 0.5
+    crisis_conditional_probability_threshold: float = 1.0 / 3.0
     dead_smoothing_window: int = 1
     dead_probability_threshold: float = 0.5
     dead_min_consecutive: int = 1
@@ -437,36 +437,64 @@ def _persistent_detection(signal: np.ndarray, minimum_run: int) -> np.ndarray:
 
 def tune_prediction_policy(
     probabilities: np.ndarray,
+    alarm_probabilities: np.ndarray,
     y_true: np.ndarray,
     encounter_count: int,
+    max_false_alarm_rate: float = 0.01,
 ) -> tuple[PredictionPolicy, dict[str, float | int]]:
-    """Tune a small, auditable policy grid on the labelled encounter holdout."""
+    """Maximise reward subject to a strict, auditable false-alarm ceiling."""
+
+    if not 0 < max_false_alarm_rate <= 0.1:
+        raise ValueError("max_false_alarm_rate must be in (0, 0.1].")
+    if alarm_probabilities.shape != (len(y_true),):
+        raise ValueError("Alarm probabilities do not match the labelled rows.")
 
     labels = y_true.reshape(encounter_count, ROWS_PER_ENCOUNTER)
     documented_mask = labels < 3
     normal_count = int((labels == 0).sum())
     crisis_count = int((labels == 2).sum())
-    max_false_alarm_rate = 0.045
-    max_crisis_as_normal_rate = 0.003
-    smoothing_grid = (25, 37, 49)
-    warning_scale_grid = (0.75, 0.8, 0.85, 0.9, 1.0)
-    crisis_scale_grid = (1.4, 1.5, 1.6, 1.7, 1.8)
-    transition_penalty_grid = (0.0, 3.0, 8.0, 13.0)
+    alternating_half = np.arange(encounter_count) % 2 == 0
+    half_normal_counts = (
+        int((labels[alternating_half] == 0).sum()),
+        int((labels[~alternating_half] == 0).sum()),
+    )
+    # The secondary half-sample ceiling guards against selecting a threshold that
+    # happens to satisfy the aggregate limit due to a few easy encounters.
+    half_false_alarm_ceiling = max_false_alarm_rate + 0.0025
+    smoothing_grid = (21, 25, 29, 33, 37)
+    alarm_model_weight_grid = (0.5, 0.65, 0.75, 0.85, 1.0)
+    alarm_threshold_grid = np.arange(0.4, 0.951, 0.01)
+    crisis_threshold_grid = (0.15, 0.175, 0.2, 0.225)
 
     utility_candidates: list[
-        tuple[int, int, int, int, float, float, float, int]
+        tuple[int, int, int, int, float, float, float, float, float, int]
     ] = []
     for window in smoothing_grid:
-        smoothed = centered_probability_mean(probabilities, encounter_count, window)
-        for warning_scale in warning_scale_grid:
-            for crisis_scale in crisis_scale_grid:
-                for transition_penalty in transition_penalty_grid:
-                    actions = sequence_utility_actions(
-                        smoothed,
-                        warning_scale,
-                        crisis_scale,
-                        transition_penalty,
-                    )
+        smoothed = centered_probability_mean(
+            probabilities, encounter_count, window
+        )
+        multiclass_alarm_probability = smoothed[..., 1:3].sum(axis=2)
+        alarm_gate_probability = centered_probability_mean(
+            np.column_stack([1.0 - alarm_probabilities, alarm_probabilities]),
+            encounter_count,
+            window,
+        )[..., 1]
+        crisis_share = smoothed[..., 2] / np.maximum(
+            multiclass_alarm_probability, 1e-12
+        )
+        for alarm_model_weight in alarm_model_weight_grid:
+            alarm_probability = (
+                alarm_model_weight * alarm_gate_probability
+                + (1.0 - alarm_model_weight) * multiclass_alarm_probability
+            )
+            for alarm_threshold in alarm_threshold_grid:
+                alarm = alarm_probability >= alarm_threshold
+                for crisis_threshold in crisis_threshold_grid:
+                    actions = np.where(
+                        alarm,
+                        np.where(crisis_share >= crisis_threshold, 2, 1),
+                        0,
+                    ).astype(np.int8)
                     score = documented_reward_score(
                         labels[documented_mask], actions[documented_mask]
                     )
@@ -474,15 +502,31 @@ def tune_prediction_policy(
                     crisis_as_normal = int(
                         ((labels == 2) & (actions == 0)).sum()
                     )
+                    even_false_alarm_rate = float(
+                        (
+                            (labels[alternating_half] == 0)
+                            & (actions[alternating_half] != 0)
+                        ).sum()
+                        / half_normal_counts[0]
+                    )
+                    odd_false_alarm_rate = float(
+                        (
+                            (labels[~alternating_half] == 0)
+                            & (actions[~alternating_half] != 0)
+                        ).sum()
+                        / half_normal_counts[1]
+                    )
                     utility_candidates.append(
                         (
                             score,
                             false_alarms,
                             crisis_as_normal,
                             window,
-                            warning_scale,
-                            crisis_scale,
-                            transition_penalty,
+                            alarm_model_weight,
+                            float(alarm_threshold),
+                            crisis_threshold,
+                            even_false_alarm_rate,
+                            odd_false_alarm_rate,
                             int((actions[:, 1:] != actions[:, :-1]).sum()),
                         )
                     )
@@ -490,9 +534,22 @@ def tune_prediction_policy(
         candidate
         for candidate in utility_candidates
         if candidate[1] / normal_count <= max_false_alarm_rate
-        and candidate[2] / crisis_count <= max_crisis_as_normal_rate
+        and max(candidate[7], candidate[8]) <= half_false_alarm_ceiling
     ]
-    candidate_pool = feasible_candidates or utility_candidates
+    false_alarm_constrained = [
+        candidate
+        for candidate in utility_candidates
+        if candidate[1] / normal_count <= max_false_alarm_rate
+    ]
+    if not false_alarm_constrained:
+        minimum_rate = (
+            min(candidate[1] for candidate in utility_candidates) / normal_count
+        )
+        raise RuntimeError(
+            "No policy satisfies the requested false-alarm ceiling; "
+            f"lowest candidate rate is {minimum_rate:.6f}."
+        )
+    candidate_pool = feasible_candidates or false_alarm_constrained
     best_utility = max(candidate_pool, key=lambda candidate: candidate[0])
 
     dead_truth = labels == 3
@@ -524,10 +581,10 @@ def tune_prediction_policy(
     assert best_dead is not None
 
     policy = PredictionPolicy(
-        utility_smoothing_window=best_utility[3],
-        warning_probability_scale=best_utility[4],
-        crisis_probability_scale=best_utility[5],
-        utility_transition_penalty=best_utility[6],
+        alarm_smoothing_window=best_utility[3],
+        alarm_model_weight=best_utility[4],
+        alarm_probability_threshold=best_utility[5],
+        crisis_conditional_probability_threshold=best_utility[6],
         dead_smoothing_window=best_dead[3],
         dead_probability_threshold=best_dead[4],
         dead_min_consecutive=best_dead[5],
@@ -536,9 +593,13 @@ def tune_prediction_policy(
         "documented_reward": best_utility[0],
         "false_alarm_count": best_utility[1],
         "false_alarm_rate": best_utility[1] / normal_count,
+        "max_false_alarm_rate": max_false_alarm_rate,
+        "even_encounter_false_alarm_rate": best_utility[7],
+        "odd_encounter_false_alarm_rate": best_utility[8],
+        "half_false_alarm_ceiling": half_false_alarm_ceiling,
         "crisis_as_normal_count": best_utility[2],
         "crisis_as_normal_rate": best_utility[2] / crisis_count,
-        "action_transition_count": best_utility[7],
+        "action_transition_count": best_utility[9],
         "dead_f1": best_dead[0],
         "dead_recall": best_dead[1],
         "dead_false_positive_count": -best_dead[2],
@@ -550,17 +611,40 @@ def apply_prediction_policy(
     probabilities: np.ndarray,
     encounter_count: int,
     policy: PredictionPolicy,
+    alarm_probabilities: np.ndarray | None = None,
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Return four-class predictions and the pre-death utility actions."""
+    """Gate alarms conservatively, then assign severity and absorbing death."""
 
-    utility_probabilities = centered_probability_mean(
-        probabilities, encounter_count, policy.utility_smoothing_window
+    smoothed = centered_probability_mean(
+        probabilities, encounter_count, policy.alarm_smoothing_window
     )
-    actions = sequence_utility_actions(
-        utility_probabilities,
-        policy.warning_probability_scale,
-        policy.crisis_probability_scale,
-        policy.utility_transition_penalty,
+    multiclass_alarm_probability = smoothed[..., 1:3].sum(axis=2)
+    if alarm_probabilities is None:
+        alarm_gate_probability = multiclass_alarm_probability
+    else:
+        if alarm_probabilities.shape != (len(probabilities),):
+            raise ValueError("Alarm probabilities do not match multiclass rows.")
+        alarm_gate_probability = centered_probability_mean(
+            np.column_stack([1.0 - alarm_probabilities, alarm_probabilities]),
+            encounter_count,
+            policy.alarm_smoothing_window,
+        )[..., 1]
+    alarm_probability = (
+        policy.alarm_model_weight * alarm_gate_probability
+        + (1.0 - policy.alarm_model_weight) * multiclass_alarm_probability
+    )
+    crisis_share = smoothed[..., 2] / np.maximum(
+        multiclass_alarm_probability, 1e-12
+    )
+    alarm = alarm_probability >= policy.alarm_probability_threshold
+    actions = np.where(
+        alarm,
+        np.where(
+            crisis_share >= policy.crisis_conditional_probability_threshold,
+            2,
+            1,
+        ),
+        0,
     )
 
     dead_probability = centered_probability_mean(

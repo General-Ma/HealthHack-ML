@@ -26,10 +26,14 @@ def parse_args() -> argparse.Namespace:
         default=Path("data/health-hack-sydney-australian-v3"),
     )
     parser.add_argument(
-        "--model", type=Path, default=Path("models/healthhack_lgbm.joblib")
+        "--model",
+        type=Path,
+        default=Path("models/healthhack_lgbm_conservative.joblib"),
     )
     parser.add_argument(
-        "--output", type=Path, default=Path("outputs/submission.csv")
+        "--output",
+        type=Path,
+        default=Path("outputs/submission_false_alarm_reduced.csv"),
     )
     return parser.parse_args()
 
@@ -37,7 +41,7 @@ def parse_args() -> argparse.Namespace:
 def main() -> None:
     args = parse_args()
     artifact = joblib.load(args.model)
-    if artifact.get("schema_version") != 2:
+    if artifact.get("schema_version") != 3:
         raise ValueError("Unsupported model artifact schema.")
     if artifact.get("feature_names") != FEATURE_NAMES:
         raise ValueError("Model artifact features do not match this code version.")
@@ -53,9 +57,10 @@ def main() -> None:
     )
     features = build_features(holdout.vitals, static)
     probabilities = artifact["model"].predict_proba(features)
+    alarm_probabilities = artifact["alarm_model"].predict_proba(features)[:, 1]
     policy = PredictionPolicy(**artifact["prediction_policy"])
     predictions, _ = apply_prediction_policy(
-        probabilities, len(holdout.encounter_ids), policy
+        probabilities, len(holdout.encounter_ids), policy, alarm_probabilities
     )
 
     submission = pd.read_csv(args.data_dir / "sample_submission.csv")

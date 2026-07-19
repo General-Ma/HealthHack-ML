@@ -48,6 +48,12 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--models-dir", type=Path, default=Path("models"))
     parser.add_argument("--outputs-dir", type=Path, default=Path("outputs"))
     parser.add_argument("--max-iter", type=int, default=1200)
+    parser.add_argument(
+        "--max-false-alarm-rate",
+        type=float,
+        default=0.01,
+        help="Maximum validation rate for Normal rows predicted Warning/Crisis.",
+    )
     parser.add_argument("--random-state", type=int, default=42)
     return parser.parse_args()
 
@@ -68,6 +74,27 @@ def make_model(max_iter: int, random_state: int) -> LGBMClassifier:
         max_bin=255,
         n_jobs=-1,
         random_state=random_state,
+        verbosity=-1,
+    )
+
+
+def make_alarm_model(max_iter: int, random_state: int) -> LGBMClassifier:
+    """Binary Normal/non-Normal gate optimised separately from severity."""
+
+    return LGBMClassifier(
+        objective="binary",
+        n_estimators=max_iter,
+        learning_rate=0.04,
+        num_leaves=47,
+        min_child_samples=150,
+        subsample=0.9,
+        subsample_freq=1,
+        colsample_bytree=0.85,
+        reg_alpha=0.2,
+        reg_lambda=3.0,
+        max_bin=255,
+        n_jobs=-1,
+        random_state=random_state + 100,
         verbosity=-1,
     )
 
@@ -140,20 +167,44 @@ def main() -> None:
     )
     validation_fit_seconds = time.perf_counter() - validation_fit_started
     best_iteration = validation_model.best_iteration_ or args.max_iter
+    print("Fitting dedicated Normal/non-Normal alarm gate...", flush=True)
+    alarm_model = make_alarm_model(args.max_iter, args.random_state)
+    alarm_fit_started = time.perf_counter()
+    alarm_model.fit(
+        x_train,
+        (train.labels != 0).astype(np.int8),
+        eval_X=x_test,
+        eval_y=(test.labels != 0).astype(np.int8),
+        eval_metric="binary_logloss",
+        categorical_feature=CATEGORICAL_FEATURE_INDICES,
+        callbacks=[early_stopping(60, verbose=True), log_evaluation(100)],
+    )
+    validation_alarm_fit_seconds = time.perf_counter() - alarm_fit_started
+    best_alarm_iteration = alarm_model.best_iteration_ or args.max_iter
     test_probabilities = validation_model.predict_proba(
         x_test, num_iteration=best_iteration
     )
+    test_alarm_probabilities = alarm_model.predict_proba(
+        x_test, num_iteration=best_alarm_iteration
+    )[:, 1]
     raw_predictions = test_probabilities.argmax(axis=1).astype(np.int8)
 
     policy, policy_tuning = tune_prediction_policy(
-        test_probabilities, test.labels, len(test.encounter_ids)
+        test_probabilities,
+        test_alarm_probabilities,
+        test.labels,
+        len(test.encounter_ids),
+        max_false_alarm_rate=args.max_false_alarm_rate,
     )
-    policy_predictions, utility_actions = apply_prediction_policy(
-        test_probabilities, len(test.encounter_ids), policy
+    policy_predictions, alarm_actions = apply_prediction_policy(
+        test_probabilities,
+        len(test.encounter_ids),
+        policy,
+        test_alarm_probabilities,
     )
     documented_mask = test.labels < 3
     documented_labels = test.labels[documented_mask]
-    utility_actions_documented = utility_actions[documented_mask]
+    alarm_actions_documented = alarm_actions[documented_mask]
     argmax_documented = test_probabilities[documented_mask, :3].argmax(axis=1)
     normal_actions = np.zeros_like(documented_labels)
 
@@ -173,6 +224,8 @@ def main() -> None:
             "categorical_feature_indices": CATEGORICAL_FEATURE_INDICES,
             "max_iter": args.max_iter,
             "best_iteration": best_iteration,
+            "alarm_gate_type": "LGBMClassifier(binary)",
+            "best_alarm_iteration": best_alarm_iteration,
             "random_state": args.random_state,
         },
         "validation": {
@@ -189,7 +242,7 @@ def main() -> None:
                     "True labels/actions 0-2 only; no cost was invented for label 3."
                 ),
                 "competition_policy": documented_reward_score(
-                    documented_labels, utility_actions_documented
+                    documented_labels, alarm_actions_documented
                 ),
                 "argmax_0_to_2": documented_reward_score(
                     documented_labels, argmax_documented
@@ -199,7 +252,10 @@ def main() -> None:
                 ),
             },
         },
-        "timing_seconds": {"validation_fit": validation_fit_seconds},
+        "timing_seconds": {
+            "validation_fit": validation_fit_seconds,
+            "validation_alarm_fit": validation_alarm_fit_seconds,
+        },
         "versions": {
             "numpy": np.__version__,
             "pandas": pd.__version__,
@@ -220,7 +276,14 @@ def main() -> None:
     print(f"Prediction policy: {policy.to_dict()}")
 
     # Refit on all labelled encounters after model and policy selection.
-    del validation_model, test_probabilities, raw_predictions, policy_predictions
+    del (
+        validation_model,
+        alarm_model,
+        test_probabilities,
+        test_alarm_probabilities,
+        raw_predictions,
+        policy_predictions,
+    )
     gc.collect()
     final_labels = np.concatenate([train.labels, test.labels])
     final_features = np.concatenate([x_train, x_test], axis=0)
@@ -237,6 +300,18 @@ def main() -> None:
         callbacks=[log_evaluation(100)],
     )
     metrics["timing_seconds"]["final_fit"] = time.perf_counter() - final_fit_started
+    print("Fitting final alarm gate...", flush=True)
+    final_alarm_model = make_alarm_model(best_alarm_iteration, args.random_state)
+    final_alarm_fit_started = time.perf_counter()
+    final_alarm_model.fit(
+        final_features,
+        final_labels != 0,
+        categorical_feature=CATEGORICAL_FEATURE_INDICES,
+        callbacks=[log_evaluation(100)],
+    )
+    metrics["timing_seconds"]["final_alarm_fit"] = (
+        time.perf_counter() - final_alarm_fit_started
+    )
     del final_features, final_labels
     gc.collect()
 
@@ -251,8 +326,14 @@ def main() -> None:
     )
     holdout_features = build_features(holdout.vitals, holdout_static)
     holdout_probabilities = final_model.predict_proba(holdout_features)
+    holdout_alarm_probabilities = final_alarm_model.predict_proba(
+        holdout_features
+    )[:, 1]
     predictions, _ = apply_prediction_policy(
-        holdout_probabilities, len(holdout.encounter_ids), policy
+        holdout_probabilities,
+        len(holdout.encounter_ids),
+        policy,
+        holdout_alarm_probabilities,
     )
     if not set(np.unique(predictions)).issubset(CLASS_NAMES):
         raise ValueError("Generated an invalid prediction label.")
@@ -266,7 +347,7 @@ def main() -> None:
         )
     submission = sample.copy()
     submission["predicted_label"] = predictions
-    submission_path = args.outputs_dir / "submission.csv"
+    submission_path = args.outputs_dir / "submission_false_alarm_reduced.csv"
     submission.to_csv(submission_path, index=False)
 
     metrics["holdout"] = {
@@ -278,19 +359,20 @@ def main() -> None:
     metrics["timing_seconds"]["total"] = time.perf_counter() - started
 
     artifact = {
-        "schema_version": 2,
+        "schema_version": 3,
         "model": final_model,
+        "alarm_model": final_alarm_model,
         "prediction_policy": policy.to_dict(),
         "category_maps": category_maps,
         "feature_names": FEATURE_NAMES,
         "categorical_feature_indices": CATEGORICAL_FEATURE_INDICES,
         "validation_metrics": metrics["validation"],
     }
-    model_path = args.models_dir / "healthhack_lgbm.joblib"
+    model_path = args.models_dir / "healthhack_lgbm_conservative.joblib"
     joblib.dump(artifact, model_path, compress=3)
     metrics["model"]["artifact_path"] = str(model_path)
 
-    metrics_path = args.outputs_dir / "validation_metrics.json"
+    metrics_path = args.outputs_dir / "validation_metrics_conservative.json"
     with metrics_path.open("w", encoding="utf-8") as file:
         json.dump(metrics, file, indent=2)
         file.write("\n")

@@ -62,6 +62,36 @@ class PipelineTests(unittest.TestCase):
         self.assertEqual(local[0, 100], 1)
         self.assertEqual(stable[0, 100], 0)
 
+    def test_alarm_gate_suppresses_low_confidence_alarm(self) -> None:
+        probabilities = np.zeros((ROWS_PER_ENCOUNTER, 4), dtype=np.float64)
+        probabilities[:, 0] = 0.4
+        probabilities[:, 1] = 0.6
+        alarm_probabilities = np.full(ROWS_PER_ENCOUNTER, 0.1)
+        policy = PredictionPolicy(
+            alarm_model_weight=1.0,
+            alarm_probability_threshold=0.8,
+        )
+        predictions, _ = apply_prediction_policy(
+            probabilities, 1, policy, alarm_probabilities
+        )
+        self.assertTrue(np.all(predictions == 0))
+
+    def test_alarm_gate_assigns_crisis_after_confirmation(self) -> None:
+        probabilities = np.zeros((ROWS_PER_ENCOUNTER, 4), dtype=np.float64)
+        probabilities[:, 0] = 0.2
+        probabilities[:, 1] = 0.2
+        probabilities[:, 2] = 0.6
+        alarm_probabilities = np.full(ROWS_PER_ENCOUNTER, 0.9)
+        policy = PredictionPolicy(
+            alarm_model_weight=1.0,
+            alarm_probability_threshold=0.8,
+            crisis_conditional_probability_threshold=0.5,
+        )
+        predictions, _ = apply_prediction_policy(
+            probabilities, 1, policy, alarm_probabilities
+        )
+        self.assertTrue(np.all(predictions == 2))
+
 
 if __name__ == "__main__":
     unittest.main()
