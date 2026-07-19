@@ -1,0 +1,201 @@
+{
+  "data": {
+    "train_rows": 2109600,
+    "train_encounters": 2930,
+    "train_label_distribution": {
+      "normal": 1553365,
+      "warning": 384191,
+      "crisis": 127408,
+      "dead": 44636
+    },
+    "validation_rows": 451440,
+    "validation_encounters": 627,
+    "validation_label_distribution": {
+      "normal": 327272,
+      "warning": 82848,
+      "crisis": 30800,
+      "dead": 10520
+    }
+  },
+  "model": {
+    "type": "HistGradientBoostingClassifier",
+    "feature_count": 45,
+    "features": [
+      "heart_rate",
+      "systolic_bp",
+      "diastolic_bp",
+      "respiratory_rate",
+      "oxygen_saturation",
+      "encounter_progress",
+      "zero_vital_count",
+      "heart_rate_from_baseline",
+      "systolic_bp_from_baseline",
+      "diastolic_bp_from_baseline",
+      "respiratory_rate_from_baseline",
+      "oxygen_saturation_from_baseline",
+      "heart_rate_baseline_ratio",
+      "systolic_bp_baseline_ratio",
+      "diastolic_bp_baseline_ratio",
+      "respiratory_rate_baseline_ratio",
+      "oxygen_saturation_baseline_ratio",
+      "heart_rate_from_5min_mean",
+      "systolic_bp_from_5min_mean",
+      "diastolic_bp_from_5min_mean",
+      "respiratory_rate_from_5min_mean",
+      "oxygen_saturation_from_5min_mean",
+      "heart_rate_change_60sec",
+      "systolic_bp_change_60sec",
+      "diastolic_bp_change_60sec",
+      "respiratory_rate_change_60sec",
+      "oxygen_saturation_change_60sec",
+      "age",
+      "bmi",
+      "pain_score",
+      "ecg_hr_bpm",
+      "ecg_mean",
+      "ecg_std",
+      "ecg_min",
+      "ecg_max",
+      "ecg_range",
+      "ecg_q05",
+      "ecg_q95",
+      "ecg_diff_std",
+      "gender",
+      "race",
+      "ethnicity",
+      "marital_status",
+      "state",
+      "reason_for_visit"
+    ],
+    "categorical_feature_indices": [
+      39,
+      40,
+      41,
+      42,
+      43,
+      44
+    ],
+    "max_iter": 120,
+    "random_state": 42,
+    "artifact_path": "models/healthhack_hgb.joblib"
+  },
+  "validation": {
+    "raw_argmax": {
+      "accuracy": 0.9127060074428496,
+      "balanced_accuracy": 0.8520571718556046,
+      "macro_f1": 0.8709691465589355,
+      "weighted_f1": 0.910592842130076,
+      "recall_by_class": {
+        "normal": 0.9708743797208438,
+        "warning": 0.7308685786017768,
+        "crisis": 0.778538961038961,
+        "dead": 0.9279467680608365
+      },
+      "confusion_matrix": [
+        [
+          317740,
+          8106,
+          1149,
+          277
+        ],
+        [
+          19053,
+          60551,
+          3243,
+          1
+        ],
+        [
+          1077,
+          5732,
+          23979,
+          12
+        ],
+        [
+          743,
+          0,
+          15,
+          9762
+        ]
+      ],
+      "log_loss": 0.23035225642587337
+    },
+    "competition_policy": {
+      "accuracy": 0.9079988481304271,
+      "balanced_accuracy": 0.9050775094812591,
+      "macro_f1": 0.875538142182877,
+      "weighted_f1": 0.9103154307777573,
+      "recall_by_class": {
+        "normal": 0.9314087364638588,
+        "warning": 0.8140449980687524,
+        "crisis": 0.8835064935064935,
+        "dead": 0.9913498098859316
+      },
+      "confusion_matrix": [
+        [
+          304824,
+          17679,
+          4643,
+          126
+        ],
+        [
+          9077,
+          67442,
+          6324,
+          5
+        ],
+        [
+          90,
+          3191,
+          27212,
+          307
+        ],
+        [
+          15,
+          4,
+          72,
+          10429
+        ]
+      ]
+    },
+    "prediction_policy": {
+      "utility_smoothing_window": 25,
+      "warning_probability_scale": 1.0,
+      "crisis_probability_scale": 1.2,
+      "dead_smoothing_window": 1,
+      "dead_probability_threshold": 0.75,
+      "dead_min_consecutive": 9
+    },
+    "policy_tuning": {
+      "documented_reward": 128740,
+      "dead_f1": 0.9752653481086642
+    },
+    "documented_reward": {
+      "scope": "True labels/actions 0-2 only; no cost was invented for label 3.",
+      "competition_policy": 128740,
+      "argmax_0_to_2": 86160,
+      "always_normal": -556544
+    }
+  },
+  "timing_seconds": {
+    "validation_fit": 75.4240844189917,
+    "final_fit": 92.33634289799375,
+    "total": 200.85386883700266
+  },
+  "versions": {
+    "numpy": "2.5.1",
+    "pandas": "3.0.3",
+    "scikit_learn": "1.9.0",
+    "joblib": "1.5.3"
+  },
+  "holdout": {
+    "rows": 452880,
+    "encounters": 629,
+    "prediction_distribution": {
+      "normal": 321684,
+      "warning": 85810,
+      "crisis": 36167,
+      "dead": 9219
+    },
+    "submission_path": "outputs/submission.csv"
+  }
+}

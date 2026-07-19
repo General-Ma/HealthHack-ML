@@ -1,0 +1,55 @@
+import unittest
+
+import numpy as np
+
+from healthhack_ml.pipeline import (
+    DOCUMENTED_REWARD,
+    FEATURE_NAMES,
+    ROWS_PER_ENCOUNTER,
+    PredictionPolicy,
+    apply_prediction_policy,
+    build_features,
+    centered_probability_mean,
+    documented_reward_score,
+)
+
+
+class PipelineTests(unittest.TestCase):
+    def test_feature_shape_and_finiteness(self) -> None:
+        vitals = np.full((2, ROWS_PER_ENCOUNTER, 5), 80, dtype=np.float32)
+        static = np.zeros((2, 18), dtype=np.float32)
+        features = build_features(vitals, static)
+        self.assertEqual(features.shape, (2 * ROWS_PER_ENCOUNTER, len(FEATURE_NAMES)))
+        self.assertTrue(np.isfinite(features).all())
+
+    def test_smoothing_does_not_cross_encounters(self) -> None:
+        probabilities = np.zeros((2 * ROWS_PER_ENCOUNTER, 4), dtype=np.float64)
+        probabilities[:ROWS_PER_ENCOUNTER, 0] = 1
+        probabilities[ROWS_PER_ENCOUNTER:, 3] = 1
+        smoothed = centered_probability_mean(probabilities, 2, window=25)
+        self.assertTrue(np.all(smoothed[0, :, 3] == 0))
+        self.assertTrue(np.all(smoothed[1, :, 0] == 0))
+
+    def test_documented_reward_matches_matrix(self) -> None:
+        labels = np.array([0, 1, 2])
+        actions = np.array([0, 1, 2])
+        expected = int(np.diag(DOCUMENTED_REWARD).sum())
+        self.assertEqual(documented_reward_score(labels, actions), expected)
+
+    def test_dead_prediction_is_absorbing(self) -> None:
+        probabilities = np.zeros((ROWS_PER_ENCOUNTER, 4), dtype=np.float64)
+        probabilities[:, 0] = 0.9
+        probabilities[:, 3] = 0.1
+        probabilities[400:410, 3] = 0.95
+        probabilities[400:410, 0] = 0.05
+        policy = PredictionPolicy(
+            dead_probability_threshold=0.8,
+            dead_min_consecutive=3,
+        )
+        predictions, _ = apply_prediction_policy(probabilities, 1, policy)
+        self.assertTrue(np.all(predictions[:400] != 3))
+        self.assertTrue(np.all(predictions[400:] == 3))
+
+
+if __name__ == "__main__":
+    unittest.main()

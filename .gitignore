@@ -220,3 +220,6 @@ __marimo__/
 # dataset
 *.csv
 *.npz
+
+# generated model artifacts
+models/*.joblib
