@@ -1,0 +1,142 @@
+{
+  "model": {
+    "type": "probability_blend",
+    "lightgbm_weight": 0.7,
+    "tensorflow_weight": 0.3,
+    "lightgbm_artifact": "models/healthhack_lgbm.joblib",
+    "tensorflow_artifact": "models/healthhack_tensorflow.keras",
+    "feature_count": 75
+  },
+  "data": {
+    "validation_rows": 451440,
+    "validation_encounters": 627,
+    "validation_label_distribution": {
+      "normal": 327272,
+      "warning": 82848,
+      "crisis": 30800,
+      "dead": 10520
+    }
+  },
+  "validation": {
+    "raw_argmax": {
+      "accuracy": 0.9453304979620769,
+      "balanced_accuracy": 0.9109714133029783,
+      "macro_f1": 0.92465151817177,
+      "weighted_f1": 0.9442577726292819,
+      "recall_by_class": {
+        "normal": 0.9851316336258525,
+        "warning": 0.8202491309385863,
+        "crisis": 0.8410714285714286,
+        "dead": 0.9974334600760456
+      },
+      "confusion_matrix": [
+        [
+          322406,
+          4435,
+          431,
+          0
+        ],
+        [
+          12904,
+          67956,
+          1987,
+          1
+        ],
+        [
+          473,
+          4422,
+          25905,
+          0
+        ],
+        [
+          21,
+          1,
+          5,
+          10493
+        ]
+      ],
+      "log_loss": 0.1373887808083897
+    },
+    "competition_policy": {
+      "accuracy": 0.9417065390749602,
+      "balanced_accuracy": 0.9368666162856727,
+      "macro_f1": 0.9218666187544697,
+      "weighted_f1": 0.9421333868535166,
+      "recall_by_class": {
+        "normal": 0.9643813097362438,
+        "warning": 0.8462364812668984,
+        "crisis": 0.9380844155844156,
+        "dead": 0.9987642585551331
+      },
+      "confusion_matrix": [
+        [
+          315615,
+          9407,
+          2250,
+          0
+        ],
+        [
+          7833,
+          70109,
+          4906,
+          0
+        ],
+        [
+          45,
+          1862,
+          28893,
+          0
+        ],
+        [
+          3,
+          0,
+          10,
+          10507
+        ]
+      ]
+    },
+    "prediction_policy": {
+      "utility_smoothing_window": 13,
+      "warning_probability_scale": 0.9,
+      "crisis_probability_scale": 1.2,
+      "utility_transition_penalty": 13.0,
+      "dead_smoothing_window": 1,
+      "dead_probability_threshold": 0.375,
+      "dead_min_consecutive": 3
+    },
+    "policy_tuning": {
+      "documented_reward": 169142,
+      "false_alarm_count": 11657,
+      "false_alarm_rate": 0.03561869026375614,
+      "crisis_as_normal_count": 45,
+      "crisis_as_normal_rate": 0.001461038961038961,
+      "max_false_alarm_rate": 0.04,
+      "max_crisis_as_normal_rate": 0.003,
+      "constraints_satisfied": 1,
+      "action_transition_count": 1163,
+      "dead_f1": 0.9993817472773101,
+      "dead_recall": 0.9987642585551331,
+      "dead_false_positive_count": 0
+    },
+    "documented_reward": {
+      "scope": "True labels/actions 0-2 only; no cost was invented for label 3.",
+      "competition_policy": 169142,
+      "argmax_0_to_2": 145202,
+      "always_normal": -556544
+    }
+  },
+  "selection": {
+    "candidate_tensorflow_weights": [
+      0.2,
+      0.3,
+      0.4,
+      0.5
+    ],
+    "criterion": "Maximum documented reward subject to false-alarm and crisis-as-normal constraints."
+  },
+  "versions": {
+    "numpy": "2.5.1",
+    "scikit_learn": "1.9.0",
+    "joblib": "1.5.3"
+  }
+}

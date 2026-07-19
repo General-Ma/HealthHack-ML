@@ -1,0 +1,317 @@
+{
+  "data": {
+    "train_rows": 2109600,
+    "train_encounters": 2930,
+    "train_label_distribution": {
+      "normal": 1553365,
+      "warning": 384191,
+      "crisis": 127408,
+      "dead": 44636
+    },
+    "validation_rows": 451440,
+    "validation_encounters": 627,
+    "validation_label_distribution": {
+      "normal": 327272,
+      "warning": 82848,
+      "crisis": 30800,
+      "dead": 10520
+    }
+  },
+  "model": {
+    "type": "dilated_residual_temporal_cnn",
+    "parameter_count": 57796,
+    "sequence_length": 720,
+    "feature_count": 75,
+    "dilations": [
+      1,
+      2,
+      4,
+      8,
+      16,
+      32
+    ],
+    "channels": 64,
+    "max_epochs": 10,
+    "best_epoch": 10,
+    "batch_size": 32,
+    "class_weights": [
+      1.2,
+      1.0,
+      1.5,
+      1.0
+    ],
+    "loss": "cross_entropy_plus_documented_asymmetric_cost",
+    "features": [
+      "heart_rate",
+      "systolic_bp",
+      "diastolic_bp",
+      "respiratory_rate",
+      "oxygen_saturation",
+      "encounter_progress",
+      "zero_vital_count",
+      "heart_rate_from_baseline",
+      "systolic_bp_from_baseline",
+      "diastolic_bp_from_baseline",
+      "respiratory_rate_from_baseline",
+      "oxygen_saturation_from_baseline",
+      "heart_rate_baseline_ratio",
+      "systolic_bp_baseline_ratio",
+      "diastolic_bp_baseline_ratio",
+      "respiratory_rate_baseline_ratio",
+      "oxygen_saturation_baseline_ratio",
+      "heart_rate_from_5min_mean",
+      "systolic_bp_from_5min_mean",
+      "diastolic_bp_from_5min_mean",
+      "respiratory_rate_from_5min_mean",
+      "oxygen_saturation_from_5min_mean",
+      "heart_rate_change_60sec",
+      "systolic_bp_change_60sec",
+      "diastolic_bp_change_60sec",
+      "respiratory_rate_change_60sec",
+      "oxygen_saturation_change_60sec",
+      "heart_rate_baseline_zscore",
+      "systolic_bp_baseline_zscore",
+      "diastolic_bp_baseline_zscore",
+      "respiratory_rate_baseline_zscore",
+      "oxygen_saturation_baseline_zscore",
+      "heart_rate_from_1min_mean",
+      "systolic_bp_from_1min_mean",
+      "diastolic_bp_from_1min_mean",
+      "respiratory_rate_from_1min_mean",
+      "oxygen_saturation_from_1min_mean",
+      "heart_rate_5min_std",
+      "systolic_bp_5min_std",
+      "diastolic_bp_5min_std",
+      "respiratory_rate_5min_std",
+      "oxygen_saturation_5min_std",
+      "heart_rate_centered_2min_from_baseline",
+      "systolic_bp_centered_2min_from_baseline",
+      "diastolic_bp_centered_2min_from_baseline",
+      "respiratory_rate_centered_2min_from_baseline",
+      "oxygen_saturation_centered_2min_from_baseline",
+      "heart_rate_centered_5min_from_baseline",
+      "systolic_bp_centered_5min_from_baseline",
+      "diastolic_bp_centered_5min_from_baseline",
+      "respiratory_rate_centered_5min_from_baseline",
+      "oxygen_saturation_centered_5min_from_baseline",
+      "heart_rate_change_5min",
+      "systolic_bp_change_5min",
+      "diastolic_bp_change_5min",
+      "respiratory_rate_change_5min",
+      "oxygen_saturation_change_5min",
+      "age",
+      "bmi",
+      "pain_score",
+      "ecg_hr_bpm",
+      "ecg_mean",
+      "ecg_std",
+      "ecg_min",
+      "ecg_max",
+      "ecg_range",
+      "ecg_q05",
+      "ecg_q95",
+      "ecg_diff_std",
+      "gender",
+      "race",
+      "ethnicity",
+      "marital_status",
+      "state",
+      "reason_for_visit"
+    ],
+    "artifact_path": "models/healthhack_tensorflow.keras",
+    "metadata_path": "models/healthhack_tensorflow.joblib"
+  },
+  "training_history": {
+    "accuracy": [
+      0.8243841528892517,
+      0.899100661277771,
+      0.9156375527381897,
+      0.9241593480110168,
+      0.9309297204017639,
+      0.9359192252159119,
+      0.9395866990089417,
+      0.9429464936256409,
+      0.9463581442832947,
+      0.9478490352630615
+    ],
+    "loss": [
+      0.6149101853370667,
+      0.3494180142879486,
+      0.2930138409137726,
+      0.2649943232536316,
+      0.24256442487239838,
+      0.22566618025302887,
+      0.21364308893680573,
+      0.20017600059509277,
+      0.19047291576862335,
+      0.18273229897022247
+    ],
+    "val_accuracy": [
+      0.8933035135269165,
+      0.9144116640090942,
+      0.9264819622039795,
+      0.9257022142410278,
+      0.9324762225151062,
+      0.9351319670677185,
+      0.937562108039856,
+      0.9385565519332886,
+      0.9388090968132019,
+      0.93931645154953
+    ],
+    "val_loss": [
+      0.32939526438713074,
+      0.26671865582466125,
+      0.23986302316188812,
+      0.23446421325206757,
+      0.2172381579875946,
+      0.2110726684331894,
+      0.2100999653339386,
+      0.20115579664707184,
+      0.1996867060661316,
+      0.19774477183818817
+    ],
+    "learning_rate": [
+      0.0010000000474974513,
+      0.0010000000474974513,
+      0.0010000000474974513,
+      0.0010000000474974513,
+      0.0010000000474974513,
+      0.0010000000474974513,
+      0.0010000000474974513,
+      0.0010000000474974513,
+      0.0010000000474974513,
+      0.0010000000474974513
+    ]
+  },
+  "validation": {
+    "raw_argmax": {
+      "accuracy": 0.9393164097111466,
+      "balanced_accuracy": 0.9102562966886422,
+      "macro_f1": 0.9094049535445672,
+      "weighted_f1": 0.9384791196802991,
+      "recall_by_class": {
+        "normal": 0.9788127306949571,
+        "warning": 0.8049198532251834,
+        "crisis": 0.8620454545454546,
+        "dead": 0.9952471482889734
+      },
+      "confusion_matrix": [
+        [
+          320338,
+          5939,
+          691,
+          304
+        ],
+        [
+          11426,
+          66686,
+          4736,
+          0
+        ],
+        [
+          928,
+          3281,
+          26551,
+          40
+        ],
+        [
+          0,
+          0,
+          50,
+          10470
+        ]
+      ],
+      "log_loss": 0.17369180917739868
+    },
+    "competition_policy": {
+      "accuracy": 0.9111642743221691,
+      "balanced_accuracy": 0.9015577837318035,
+      "macro_f1": 0.8640200642289273,
+      "weighted_f1": 0.912698297060117,
+      "recall_by_class": {
+        "normal": 0.9591990759979466,
+        "warning": 0.6892381228273464,
+        "crisis": 0.9723376623376624,
+        "dead": 0.9854562737642586
+      },
+      "confusion_matrix": [
+        [
+          313919,
+          8283,
+          5070,
+          0
+        ],
+        [
+          9840,
+          57102,
+          15906,
+          0
+        ],
+        [
+          398,
+          454,
+          29948,
+          0
+        ],
+        [
+          0,
+          0,
+          153,
+          10367
+        ]
+      ]
+    },
+    "prediction_policy": {
+      "utility_smoothing_window": 25,
+      "warning_probability_scale": 0.6,
+      "crisis_probability_scale": 5.0,
+      "utility_transition_penalty": 3.0,
+      "dead_smoothing_window": 1,
+      "dead_probability_threshold": 0.9250000000000005,
+      "dead_min_consecutive": 9
+    },
+    "policy_tuning": {
+      "documented_reward": 126574,
+      "false_alarm_count": 13353,
+      "false_alarm_rate": 0.04080092400205334,
+      "crisis_as_normal_count": 398,
+      "crisis_as_normal_rate": 0.012922077922077922,
+      "max_false_alarm_rate": 0.04,
+      "max_crisis_as_normal_rate": 0.003,
+      "constraints_satisfied": 0,
+      "action_transition_count": 1285,
+      "dead_f1": 0.9926748695360751,
+      "dead_recall": 0.9854562737642586,
+      "dead_false_positive_count": 0
+    },
+    "documented_reward": {
+      "scope": "True labels/actions 0-2 only; no cost was invented for label 3.",
+      "competition_policy": 126574,
+      "argmax_0_to_2": 141627,
+      "always_normal": -556544
+    }
+  },
+  "holdout": {
+    "rows": 452880,
+    "encounters": 629,
+    "prediction_distribution": {
+      "normal": 328525,
+      "warning": 56516,
+      "crisis": 59547,
+      "dead": 8292
+    },
+    "submission_path": "outputs/submission_tensorflow.csv"
+  },
+  "timing_seconds": {
+    "validation_fit": 128.03272932898835,
+    "final_fit": 144.5675880130002,
+    "total": 363.14532409499225
+  },
+  "versions": {
+    "numpy": "2.5.1",
+    "pandas": "3.0.3",
+    "scikit_learn": "1.9.0",
+    "joblib": "1.5.3",
+    "tensorflow": "2.21.0"
+  }
+}

@@ -49,6 +49,16 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--outputs-dir", type=Path, default=Path("outputs"))
     parser.add_argument("--max-iter", type=int, default=1200)
     parser.add_argument("--random-state", type=int, default=42)
+    parser.add_argument(
+        "--validation-probabilities",
+        type=Path,
+        help="Optionally cache patient-disjoint validation probabilities.",
+    )
+    parser.add_argument(
+        "--validation-only",
+        action="store_true",
+        help="Stop after caching raw validation probabilities.",
+    )
     return parser.parse_args()
 
 
@@ -143,6 +153,23 @@ def main() -> None:
     test_probabilities = validation_model.predict_proba(
         x_test, num_iteration=best_iteration
     )
+    if args.validation_probabilities is not None:
+        args.validation_probabilities.parent.mkdir(parents=True, exist_ok=True)
+        np.savez_compressed(
+            args.validation_probabilities,
+            probabilities=test_probabilities,
+            labels=test.labels,
+        )
+        print(
+            f"Saved validation probabilities: {args.validation_probabilities}",
+            flush=True,
+        )
+    if args.validation_only:
+        if args.validation_probabilities is None:
+            raise ValueError(
+                "--validation-only requires --validation-probabilities."
+            )
+        return
     raw_predictions = test_probabilities.argmax(axis=1).astype(np.int8)
 
     policy, policy_tuning = tune_prediction_policy(

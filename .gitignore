@@ -151,6 +151,7 @@ activemq-data/
 .env
 .envrc
 .venv
+.venv-tf/
 env/
 venv/
 ENV/
@@ -223,3 +224,4 @@ __marimo__/
 
 # generated model artifacts
 models/*.joblib
+models/*.keras

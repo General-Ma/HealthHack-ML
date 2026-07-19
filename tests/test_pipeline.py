@@ -2,6 +2,7 @@ import unittest
 
 import numpy as np
 
+from healthhack_ml.hybrid import blend_probabilities
 from healthhack_ml.pipeline import (
     DOCUMENTED_REWARD,
     FEATURE_NAMES,
@@ -61,6 +62,13 @@ class PipelineTests(unittest.TestCase):
         stable = sequence_utility_actions(probabilities, 1, 1, 5)
         self.assertEqual(local[0, 100], 1)
         self.assertEqual(stable[0, 100], 0)
+
+    def test_probability_blend_is_normalised(self) -> None:
+        lightgbm = np.array([[0.8, 0.1, 0.05, 0.05]])
+        tensorflow = np.array([[0.2, 0.3, 0.4, 0.1]])
+        blended = blend_probabilities(lightgbm, tensorflow, 0.3)
+        np.testing.assert_allclose(blended.sum(axis=1), 1)
+        np.testing.assert_allclose(blended, 0.7 * lightgbm + 0.3 * tensorflow)
 
 
 if __name__ == "__main__":

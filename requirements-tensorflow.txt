@@ -1,0 +1,6 @@
+numpy==2.5.1
+pandas==3.0.3
+scikit-learn==1.9.0
+joblib==1.5.3
+lightgbm==4.7.0
+tensorflow-cpu==2.21.0

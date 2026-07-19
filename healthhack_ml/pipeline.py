@@ -439,6 +439,9 @@ def tune_prediction_policy(
     probabilities: np.ndarray,
     y_true: np.ndarray,
     encounter_count: int,
+    *,
+    max_false_alarm_rate: float = 0.045,
+    max_crisis_as_normal_rate: float = 0.003,
 ) -> tuple[PredictionPolicy, dict[str, float | int]]:
     """Tune a small, auditable policy grid on the labelled encounter holdout."""
 
@@ -446,12 +449,10 @@ def tune_prediction_policy(
     documented_mask = labels < 3
     normal_count = int((labels == 0).sum())
     crisis_count = int((labels == 2).sum())
-    max_false_alarm_rate = 0.045
-    max_crisis_as_normal_rate = 0.003
-    smoothing_grid = (25, 37, 49)
-    warning_scale_grid = (0.75, 0.8, 0.85, 0.9, 1.0)
-    crisis_scale_grid = (1.4, 1.5, 1.6, 1.7, 1.8)
-    transition_penalty_grid = (0.0, 3.0, 8.0, 13.0)
+    smoothing_grid = (13, 25, 37, 49)
+    warning_scale_grid = (0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0)
+    crisis_scale_grid = (1.2, 1.6, 2.0, 2.4, 3.0, 4.0, 5.0)
+    transition_penalty_grid = (0.0, 3.0, 8.0, 13.0, 20.0)
 
     utility_candidates: list[
         tuple[int, int, int, int, float, float, float, int]
@@ -492,8 +493,26 @@ def tune_prediction_policy(
         if candidate[1] / normal_count <= max_false_alarm_rate
         and candidate[2] / crisis_count <= max_crisis_as_normal_rate
     ]
-    candidate_pool = feasible_candidates or utility_candidates
-    best_utility = max(candidate_pool, key=lambda candidate: candidate[0])
+    if feasible_candidates:
+        best_utility = max(feasible_candidates, key=lambda candidate: candidate[0])
+    else:
+        # Preserve the safety intent even when the finite grid has no fully
+        # feasible point: minimise proportional constraint violation first.
+        def constraint_violation(
+            candidate: tuple[int, int, int, int, float, float, float, int],
+        ) -> tuple[float, int]:
+            false_alarm_ratio = candidate[1] / normal_count
+            crisis_as_normal_ratio = candidate[2] / crisis_count
+            violation = max(
+                false_alarm_ratio / max_false_alarm_rate - 1,
+                0,
+            ) + max(
+                crisis_as_normal_ratio / max_crisis_as_normal_rate - 1,
+                0,
+            )
+            return violation, -candidate[0]
+
+        best_utility = min(utility_candidates, key=constraint_violation)
 
     dead_truth = labels == 3
     threshold_grid = np.arange(0.35, 0.976, 0.025)
@@ -538,6 +557,9 @@ def tune_prediction_policy(
         "false_alarm_rate": best_utility[1] / normal_count,
         "crisis_as_normal_count": best_utility[2],
         "crisis_as_normal_rate": best_utility[2] / crisis_count,
+        "max_false_alarm_rate": max_false_alarm_rate,
+        "max_crisis_as_normal_rate": max_crisis_as_normal_rate,
+        "constraints_satisfied": int(bool(feasible_candidates)),
         "action_transition_count": best_utility[7],
         "dead_f1": best_dead[0],
         "dead_recall": best_dead[1],
